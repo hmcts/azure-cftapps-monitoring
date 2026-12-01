@@ -4,7 +4,7 @@ A Kubernetes-native monitoring tool that verifies image deployments in AKS clust
 
 ## Overview
 
-This project monitors whether AKS clusters are running the latest production-ready images from ACR. When a deployment lag is detected (image not updated within 3 minutes of ACR push), it sends an alert to Slack with details about the mismatch.
+This project monitors whether AKS clusters are running the latest production-ready images from ACR. A mismatched image can trigger a Slack alert once the latest ACR tag is older than the rollout grace period, which defaults to five minutes.
 
 ## Project Structure
 
@@ -28,7 +28,7 @@ The core monitoring script that:
 - **Parses images**: Extracts registry, repository, and tag from container images
 - **Authenticates with ACR**: Obtains OAuth2 tokens for both `hmctsprivate.azurecr.io` and `hmctsprod.azurecr.io`
 - **Compares versions**: Queries ACR for the latest `prod-*` tag and compares it against deployed tags
-- **Detects drift**: Identifies when AKS is running images older than 3 minutes
+- **Detects drift**: Checks for image mismatches after the rollout grace period
 - **Alerts**: Sends Slack notifications for out-of-sync images to team-specific channels
 
 #### Key Features
@@ -131,6 +131,10 @@ kubectl apply -f example-job.yaml
 | 6 | `HMCTSPRIVATE_TOKEN_PASSWORD` | No | ACR token for `hmctsprivate.azurecr.io` (if monitoring private registry images) |
 | 7 | `HMCTSPROD_TOKEN_PASSWORD` | No | ACR token for `hmctsprod.azurecr.io` (required for monitoring prod registry images) |
 
+### Rollout Grace Period
+
+Set `ACR_SYNC_ROLLOUT_GRACE_SECONDS` in the CronJob environment to allow more or less time between publishing a tag and rolling it out. It accepts a non-negative integer and defaults to `300` (five minutes). A mismatch that persists past the grace period can trigger an alert on each run.
+
 ### Namespace Labels
 
 The script checks for a `slackChannel` label on namespaces:
@@ -172,15 +176,6 @@ Bash parameter expansion (`${var%%/*}`) is faster than spawning subshells for `e
 
 ### Why Token Caching?
 ACR tokens are valid for 60 seconds. Caching at 45 seconds ensures we don't use expired tokens while reusing fresh tokens across multiple image checks, reducing API calls and latency.
-
-### Why 3-Minute Threshold?
-Provides a reasonable grace period for:
-- Image builds in ACR
-- Registry replication delays
-- Network propagation
-- Deployment scheduling
-
-Alerts only trigger when deployments are genuinely lagging, reducing false positives.
 
 ## Building and Deployment
 

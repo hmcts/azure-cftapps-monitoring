@@ -10,6 +10,14 @@ slack_icon=${4:-$SLACK_ICON}
 acr_max_results=${5:-$ACR_MAX_RESULTS}
 hmctsprivate_token_password=${6:-$HMCTSPRIVATE_TOKEN_PASSWORD}
 hmctsprod_token_password=${7:-$HMCTSPROD_TOKEN_PASSWORD}
+rollout_grace_seconds=${ACR_SYNC_ROLLOUT_GRACE_SECONDS:-300}
+
+case "$rollout_grace_seconds" in
+  *[!0-9]*)
+    echo "Error: ACR_SYNC_ROLLOUT_GRACE_SECONDS must be a non-negative integer." >&2
+    exit 1
+    ;;
+esac
 
 skip_namespaces="admin default kube-node-lease kube-public kube-system neuvector"
 sa_token=$(cat /run/secrets/kubernetes.io/serviceaccount/token)
@@ -79,9 +87,9 @@ do
     [[ "$acr_tag" == "$tag" ]] && echo "ACR and AKS synced on tag ${repo}:${tag}" && continue
     acr_date=$(echo $acr_latest_prod |jp -u '[0]')
     acr_ts=$(date -d $acr_date '+%s')
-    # if latest acr tag is older than 3min and still not deployed to aks, send notification
+    # Allow time for the AKS rollout after the latest ACR tag is published.
     sync_time_diff=$(($now_ts - $acr_ts))
-    if [[ $sync_time_diff > 180 ]]
+    if [ "$sync_time_diff" -gt "$rollout_grace_seconds" ]
     then
       slack_message="Warning: AKS cluster $aks_cluster is running ${repo}:${tag} instead of ${repo}:${acr_tag} ($acr_date)."
       echo "$slack_message"
