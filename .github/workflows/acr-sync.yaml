@@ -15,7 +15,22 @@ on:
 name: Publish
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test ACR sync in the monitor image
+        working-directory: acr-sync
+        run: |
+          docker build -t check-acr-sync:test .
+          docker run --rm --network none -i --entrypoint sh check-acr-sync:test < test-acr-sync.sh
+
   build-and-deploy:
+    needs: test
+    # Fork PRs can run the tests but cannot request the Azure publishing token.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -41,7 +56,7 @@ jobs:
         id: get-timestamp
         run: |
           TIMESTAMP=$(git log -1 --format='%cI' | sed -e's/[-T:]//g' -e's/+.*$//g')
-          echo "::set-output name=timestamp::$TIMESTAMP"
+          echo "timestamp=$TIMESTAMP" >> "$GITHUB_OUTPUT"
 
       - name: 'ACR Login'
         run: |

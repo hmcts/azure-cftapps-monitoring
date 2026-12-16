@@ -186,10 +186,12 @@ ACR tokens are valid for 60 seconds. Caching at 45 seconds ensures we don't use 
 
 ### Automated via GitHub Actions (Recommended)
 
-Changes are automatically built and deployed via the GitHub Actions workflow (`.github/workflows/acr-sync.yaml`):
+The GitHub Actions workflow (`.github/workflows/acr-sync.yaml`) builds the monitor and runs the offline tests on pull requests and pushes to `master`. Fork pull requests run only these checks.
 
-- **On Pull Requests**: Builds image with tag `pr-<number>-<short-sha>` and pushes to ACR
-- **On Merge to Main**: Builds image with tag `prod-<short-sha>-<timestamp>` and pushes to ACR
+After the tests pass, the workflow publishes an image to ACR for each of the following events.
+
+- Pull requests from a branch in the same repository use `pr-<number>-<short-sha>`.
+- Pushes to `master` use `prod-<short-sha>-<timestamp>`.
 
 The workflow uses Azure federated identity for authentication, eliminating the need for credential secrets.
 
