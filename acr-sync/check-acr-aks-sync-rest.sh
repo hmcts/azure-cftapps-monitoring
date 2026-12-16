@@ -33,10 +33,14 @@ do
   acr_token=""
   for _image in ${images}
   do
-    acr="$(echo $_image |cut -d / -f 1)"
-    rt="$(echo $_image |cut -d / -f 2,3)"
-    repo="$(echo $rt |cut -d : -f 1)"
-    tag="$(echo $rt |cut -d : -f 2)"
+    # A pin adds a second colon after the tag: registry/repo:tag@sha256:hash.
+    acr=${_image%%/*}
+    image=${_image#*/}
+    tagged_image=${image%%@*}
+    case "$tagged_image" in
+      *:prod-*) repo=${tagged_image%:*} ;;
+      *) continue ;;
+    esac
 
     now_ts=$(date '+%s')
     # acr access tokens are valid for 60secs
@@ -69,12 +73,12 @@ do
     fi
 
     [[ "$acr_token" == "" ]] && echo "Error: cannot get acr token." && exit 1
-    # get latest 'prod-' tag and timestamp for repository from acr
+    # Get the tag, timestamp and digest from the same ACR entry.
     curl --silent -H "Accept: application/vnd.docker.distribution.manifest.v2+json" -H "Authorization: Bearer $acr_token" \
       "https://${acr}/acr/v1/${repo}/_tags?n=${ACR_MAX_RESULTS}" > /tmp/acr_repo.json
     if [[ -s /tmp/acr_repo.json ]]
     then
-      acr_latest_prod=$(cat /tmp/acr_repo.json |jp "tags[?starts_with(name, \`\"prod-\"\`)]|max_by([*], &lastUpdateTime)|[lastUpdateTime,name]")
+      acr_latest_prod=$(jp "tags[?starts_with(name, 'prod-')]|max_by([*], &lastUpdateTime)|[lastUpdateTime,name,digest]" < /tmp/acr_repo.json)
       if [[ "$acr_latest_prod" == "null" ]] || [[ "$acr_latest_prod" == "" ]]
       then
         echo "Error getting latest prod tag for ${repo} - empty response." && continue
@@ -82,16 +86,28 @@ do
     else
       echo "Error getting repository ${repo} - empty response." && continue
     fi
-    acr_tag=$(echo $acr_latest_prod |jp -u '[1]')
-    # if latest prod tag in acr is deployed to aks, registry and cluster are in sync
-    [[ "$acr_tag" == "$tag" ]] && echo "ACR and AKS synced on tag ${repo}:${tag}" && continue
-    acr_date=$(echo $acr_latest_prod |jp -u '[0]')
+    acr_tag=$(echo "$acr_latest_prod" | jp -u '[1]')
+    expected_image="${repo}:${acr_tag}"
+    # A different tag already indicates drift. For matching tags, verify any pin too.
+    if [ "$tagged_image" = "$expected_image" ] && [ "$image" != "$tagged_image" ]; then
+      acr_digest=$(echo "$acr_latest_prod" | jp -u '[2]')
+      if [ -z "$acr_digest" ] || [ "$acr_digest" = "null" ]; then
+        echo "Error: missing ACR digest for $expected_image"
+        continue
+      fi
+      expected_image="$expected_image@$acr_digest"
+    fi
+    if [ "$image" = "$expected_image" ]; then
+      echo "ACR and AKS synced on tag $image"
+      continue
+    fi
+    acr_date=$(echo "$acr_latest_prod" | jp -u '[0]')
     acr_ts=$(date -d $acr_date '+%s')
     # Allow time for the AKS rollout after the latest ACR tag is published.
     sync_time_diff=$(($now_ts - $acr_ts))
     if [ "$sync_time_diff" -gt "$rollout_grace_seconds" ]
     then
-      slack_message="Warning: AKS cluster $aks_cluster is running ${repo}:${tag} instead of ${repo}:${acr_tag} ($acr_date)."
+      slack_message="Warning: AKS cluster $aks_cluster is running $image instead of $expected_image ($acr_date)."
       echo "$slack_message"
       team_slack_channel=$(curl -k -H "Authorization: Bearer $sa_token" https://kubernetes.default.svc.cluster.local/api/v1/namespaces/${_ns} | jp -u 'metadata.labels.slackChannel')
       if [[ "$team_slack_channel" != "null" ]]

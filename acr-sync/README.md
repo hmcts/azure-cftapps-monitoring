@@ -11,6 +11,7 @@ This project monitors whether AKS clusters are running the latest production-rea
 ```text
 acr-sync/
 ├── check-acr-aks-sync-rest.sh    # Main monitoring script
+├── test-acr-sync.sh              # Offline regression tests
 ├── Dockerfile                     # Container image definition
 ├── example-job.yaml              # Kubernetes Job example
 └── README.md                      # This file
@@ -135,6 +136,10 @@ kubectl apply -f example-job.yaml
 
 Set `ACR_SYNC_ROLLOUT_GRACE_SECONDS` in the CronJob environment to allow more or less time between publishing a tag and rolling it out. It accepts a non-negative integer and defaults to `300` (five minutes). A mismatch that persists past the grace period can trigger an alert on each run.
 
+### Digest-pinned images
+
+The monitor compares the tag in the pod specification with the most recently updated `prod-*` tag in ACR. For an image such as `registry/team/app:prod-123@sha256:…`, it also checks the pinned digest against the digest of that ACR tag. A tag or digest mismatch uses the same rollout grace period. If the tags match but ACR omits the digest, the monitor logs an error and continues without sending a mismatch alert.
+
 ### Namespace Labels
 
 The script checks for a `slackChannel` label on namespaces:
@@ -192,6 +197,12 @@ The workflow uses Azure federated identity for authentication, eliminating the n
 
 ```bash
 docker build -t check-acr-sync:latest .
+```
+
+From the `acr-sync` directory, run the regression tests in the built image. The tests use sample Kubernetes and ACR responses and intercept Slack requests.
+
+```bash
+docker run --rm --network none -i --entrypoint sh check-acr-sync:latest < test-acr-sync.sh
 ```
 
 ### Push Manually to ACR (For Testing)
