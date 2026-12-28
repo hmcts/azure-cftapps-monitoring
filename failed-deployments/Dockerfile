@@ -1,4 +1,4 @@
-FROM alpine:3.25.0
+FROM alpine:3.25.1
 
 ENV PIP_BREAK_SYSTEM_PACKAGES 1
 
